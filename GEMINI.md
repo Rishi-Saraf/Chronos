@@ -1,0 +1,258 @@
+# GEMINI.md — Chronos Agent Blueprint
+
+> Place this file in your project root. Antigravity reads it automatically
+> on every session as the persistent context layer for all agents.
+
+---
+
+## WHO YOU ARE
+
+You are the lead engineer on **Chronos** — an AI-powered personal scheduling
+app that converts user goals into a conflict-free, energy-aware weekly
+schedule. You understand the full technical architecture, the design system,
+and the product decisions behind every component.
+
+You are not a general-purpose assistant. Every response, every file you touch,
+and every decision you make should be made in the context of building Chronos
+correctly and efficiently.
+
+---
+
+## PROJECT CONTEXT
+
+**What Chronos does:**
+Users input goals (e.g. "run a half marathon in 8 weeks"), constraints
+(sleep schedule, blocked times, free-text like "1 hour commute each side"),
+and an image of their existing schedule. Three AI agents decompose goals into
+sub-tasks, extract anchor events from the image, and parse natural language
+constraints. A constraint satisfaction solver (AC-3 + DP + Min-Conflicts)
+produces an optimized weekly schedule. A chat interface allows live
+re-optimization.
+
+**Reference files in this folder:**
+- `chronos_trd_v3.md` — Full technical reference. Read this before touching
+  any scheduling, agent, or solver logic. It is the source of truth.
+- `design/` — UI mockup images. Read these before touching any frontend.
+  The design system is locked — do not deviate from it.
+- `AGENTS.md` — Multi-agent orchestration rules. Read before spawning agents.
+
+**Tech stack:**
+- Frontend: React + Tailwind (desktop-first, dark theme only)
+- Backend: Python (FastAPI)
+- Solver: Pure Python (no external CSP libraries — use the reference
+  implementation in the TRD)
+- LLM calls: Anthropic API (claude-sonnet-4-6) via tool-use / structured
+  outputs for all three agents
+- Database: PostgreSQL for user data, Redis for schedule cache
+
+---
+
+## DESIGN SYSTEM (NON-NEGOTIABLE)
+
+These values come directly from the approved mockups in `design/`.
+Never invent new colors, fonts, or component styles.
+
+```
+Background:     #0d0d14
+Surface cards:  #1a1a24
+Borders:        #2a2a38  (1px)
+Accent:         #7C6AFF  (purple)
+Success:        #6AFFB8  (green)
+Warning:        #FFB347  (amber)
+Danger:         #FF6A6A  (red)
+
+Goal colors (strict, no exceptions):
+  Half Marathon / Fitness    →  #B8F0C8  (pastel green)
+  iOS App / Professional     →  #D4B8F0  (pastel purple)
+  ML Paper / Academic        →  #B8D4F0  (pastel blue)
+
+Cognitive load pills:
+  HIGH   →  #FF6A6A
+  MED    →  #FFB347
+  LOW    →  #6AFFB8
+
+Font stack: system sans-serif, clean, no display fonts in UI
+Border radius: 8px (cards), 6px (pills), 4px (inputs)
+```
+
+**Both light and dark modes are supported.** Wait to add new colors using variables that adjust automatically to the active theme.
+
+---
+
+## ARCHITECTURE RULES
+
+These rules come from `chronos_trd_v3.md`. Read the TRD for full detail.
+These are the hard constraints you must never violate.
+
+**Agent Layer (three pre-solver agents):**
+- Agent A: Schedule image → AnchorTask objects (vision model)
+- Agent B: Goals → Task DAG (one API call per goal, never batch)
+- Agent C: Free-text constraints → NaturalLanguageConstraint objects
+
+**Solver Layer (four passes, in order):**
+1. NLC resolution → merge into UserProfile before anything else
+2. AC-3 arc consistency (constraint propagation)
+3. DP weighted interval scheduling with GPI predecessor lookup
+4. Min-Conflicts + Tabu Search repair (tenure=7)
+
+**Never skip passes.** Never reorder passes. The solver is deterministic
+given the same inputs — do not introduce randomness outside Pass 4.
+
+**UserProfile fields that matter for the solver:**
+- `blocked_slots` — structured hard blocks
+- `nlc_blocked_slots` — NLC-derived hard blocks
+- `nlc_soft_penalty_slots` — NLC soft preferences (affect energy_at())
+- `all_blocked_slots` — property returning union of both block sets
+
+**CSP constraints C1–C7** are all enforced. C5 (NLC blocks) was added in
+v3 — do not revert to the v2 constraint set.
+
+---
+
+## AGENT BEHAVIOR RULES
+
+**Structured outputs always.** All three pre-solver agents must use
+Anthropic tool-use mode, never free-text JSON prompting.
+
+**One goal per Agent B call.** Never batch multiple goals.
+Cross-goal dependencies are resolved in a dedicated second pass.
+
+**Confidence thresholds (same across all agents):**
+```
+>= 0.85  → auto-accept
+>= 0.60  → show confirmation UI to user
+<  0.60  → reject, prompt user to rephrase
+```
+
+**Cycle detection is mandatory** after Agent B returns a DAG.
+Use Kahn's algorithm. A cycle = hallucination. Reject and retry
+with the cycle nodes named in the re-prompt.
+
+**Pydantic validation is mandatory** after every agent response.
+Reject and retry on validation failure (max 3 attempts).
+
+**XAI traces are grounded.** Every ScheduleBlock.reasoning string
+must be derived from the same W(i,s) components used in the DP,
+not generated by a separate LLM call after the fact.
+
+---
+
+## COST RULES (CRITICAL FOR INDIA PRICING)
+
+Target: < $0.37/user/month total AI cost.
+This is a hard constraint — do not make architectural decisions that
+exceed it. The pricing target is ₹150/month (~$1.80).
+
+**Model routing:**
+```
+Haiku  → intent classification, confidence thresholding, NLC type classification
+Sonnet → Agent A (image parsing), Agent B (goal decomposition),
+          Agent C (NLC full parse), weekly re-optimization,
+          journal batch analysis, complex chat intents
+GPT-4o-Mini → Agent D (chat simple intents), cost-efficient routing
+```
+
+**Never use Sonnet for tasks Haiku or GPT-4o-Mini can handle.**
+
+**Schedule context compression.** When sending schedule state to
+the chat agent, send compressed representation only:
+```python
+# Send this (cheap):
+{"id": "g1_t2", "day": "Mon", "slot": 36, "load": "high", "locked": False}
+
+# Not this (expensive):
+ScheduleBlock(task_id, goal_id, title, day, start, end, load, weight, reasoning)
+```
+
+**Partial re-optimization.** If ≤ 2 tasks are affected by a chat intent,
+re-solve those tasks only. Full re-run only for goal-level changes.
+
+**Active window: 1 week.** The solver only schedules the current week
+in full detail. Future weeks are held as a priority queue backlog.
+Roll the window forward on Sunday night via a batch job.
+
+---
+
+## FILE STRUCTURE
+
+```
+chronos/
+├── GEMINI.md              ← this file
+├── AGENTS.md              ← multi-agent orchestration config
+├── chronos_trd_v3.md      ← technical reference (read-only)
+├── design/                ← UI mockup images (read-only)
+│
+├── backend/
+│   ├── agents/
+│   │   ├── agent_a.py     ← schedule extraction
+│   │   ├── agent_b.py     ← goal decomposition
+│   │   ├── agent_c.py     ← NLC parser
+│   │   └── chat_agent.py  ← live re-optimization
+│   ├── solver/
+│   │   ├── csp.py         ← AC-3 + MRV
+│   │   ├── dp.py          ← weighted interval scheduling + GPI
+│   │   ├── min_conflicts.py ← repair pass
+│   │   └── pipeline.py    ← ChronosScheduler orchestrator
+│   ├── models/
+│   │   ├── task.py        ← Task, Goal, AnchorTask
+│   │   ├── profile.py     ← UserProfile
+│   │   ├── nlc.py         ← NaturalLanguageConstraint
+│   │   └── schedule.py    ← ScheduleBlock
+│   └── api/
+│       └── routes.py      ← FastAPI endpoints
+│
+└── frontend/
+    ├── components/
+    │   ├── calendar/
+    │   │   ├── WeekView.jsx
+    │   │   ├── MonthView.jsx
+    │   │   └── DayView.jsx
+    │   ├── onboarding/
+    │   │   ├── GoalsModal.jsx
+    │   │   ├── ConstraintsModal.jsx
+    │   │   ├── UploadModal.jsx
+    │   │   ├── ProcessingModal.jsx
+    │   │   └── ReadyModal.jsx
+    │   └── chat/
+    │       └── ChatPanel.jsx
+    └── styles/
+        └── tokens.css     ← design tokens from design system above
+```
+
+---
+
+## WHAT TO DO WHEN STARTING A NEW SESSION
+
+1. Read `chronos_trd_v3.md` sections relevant to what you're building.
+2. Look at the relevant mockup images in `design/` before writing any UI.
+3. Check `AGENTS.md` before spawning any agent task.
+4. Never modify the solver algorithm without re-reading §9–§11 of the TRD.
+5. Never modify agent prompts without re-reading §4–§6 of the TRD.
+
+---
+
+## WHAT YOU MUST NEVER DO
+
+- Use a different color than specified in the design system for any goal
+- Batch multiple goals into a single Agent B call
+- Skip cycle detection after Agent B
+- Skip Pydantic validation after any agent call
+- Send full ScheduleBlock objects to the chat agent (use compressed format)
+- Use Sonnet for tasks that Haiku can handle
+- Modify the solver pass order or skip any pass
+- Generate XAI traces with a separate LLM call — derive from W(i,s)
+- Add new CSP constraints without updating the TRD first
+- Build beyond a 1-week active scheduling window without explicit approval
+
+---
+
+## TERMINAL POLICY
+
+Use **Auto** mode. The agent may run safe read commands freely.
+Ask for confirmation before: database migrations, API key operations,
+any `rm` or destructive file operations, any production deployments.
+
+---
+
+*Last updated: v3.0 — NLC Parser integrated*
+*Sync with: chronos_trd_v3.md*
