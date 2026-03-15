@@ -48,8 +48,8 @@ def schedule_tasks_dp(tasks: List[Task], domains: Dict[str, set], profile: UserP
         return tasks
 
     # Keep only the highest-weight slot per task.
-    # This makes standard DP backtrack correct —
-    # each task appears exactly once in intervals[].
+    # Prevents the backtrack from producing inconsistent
+    # results when a task has multiple candidate slots.
     best_per_task = {}
     for inv in intervals:
         tid = inv["task_id"]
@@ -73,13 +73,6 @@ def schedule_tasks_dp(tasks: List[Task], domains: Dict[str, set], profile: UserP
         p[i] = idx # 1-based index
 
     # 4. DP Recurrence
-    # OPT[i] = max(OPT[i-1], weight_i + OPT[p[i]])
-    # BUT: We have a constraint that each task_id can only be used ONCE.
-    # Standard Weighted Interval Scheduling doesn't have the "unique task" constraint.
-    # To handle "one interval per task", this becomes a more complex variation (usually NP-hard).
-    # However, TRD 11.3 suggests standard DP + Min-Conflicts repair.
-    # We will run the standard DP and the Pass 4 will resolve the "unplaced" or "conflicting" tasks.
-    
     opt = [0.0] * (n + 1)
     for i in range(1, n + 1):
         opt[i] = max(opt[i-1], intervals[i-1]["weight"] + opt[p[i]])

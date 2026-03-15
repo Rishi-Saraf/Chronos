@@ -47,7 +47,8 @@ def extract_schedule_from_image(image_path: str, media_type: str = "image/jpeg")
 
     response = client.messages.create(
         model="claude-sonnet-4-6", # Fallback to standard claude-3-5-sonnet if using the actual API outside of Chronos environment config
-        max_tokens=1024,
+        max_tokens=2048,
+        system=AGENT_A_SYSTEM_PROMPT,
         tools=[AGENT_A_TOOL_SCHEMA],
         tool_choice={"type": "tool", "name": "extract_events"},
         messages=[
@@ -64,7 +65,7 @@ def extract_schedule_from_image(image_path: str, media_type: str = "image/jpeg")
                     },
                     {
                         "type": "text",
-                        "text": AGENT_A_SYSTEM_PROMPT
+                        "text": "Extract all events from this schedule image."
                     }
                 ]
             }

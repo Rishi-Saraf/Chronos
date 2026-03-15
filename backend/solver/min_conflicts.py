@@ -89,10 +89,9 @@ class MinConflictsScheduler:
         tasks_list = list(self.tasks.values())
         mutable_task_ids = [t.id for t in tasks_list if not t.is_anchor]
         
-        # Seed any unplaced tasks with a random valid slot.
-        # Min-Conflicts can only repair tasks that have a
-        # starting position — None tasks never get placed
-        # without this initialisation.
+        # Seed unplaced tasks with a random valid slot.
+        # Min-Conflicts can only repair tasks that already
+        # have a position — None tasks never get placed.
         for tid in mutable_task_ids:
             t = self.tasks[tid]
             if t.assigned_start is None:
@@ -101,11 +100,16 @@ class MinConflictsScheduler:
                     - t.duration_slots
                 )
                 candidates = [
-                    s for s in range(max_start + 1)
+                    s for s in range(max(0, max_start) + 1)
                     if not self._is_blocked(s, t.duration_slots)
                 ]
                 if candidates:
                     t.assigned_start = random.choice(candidates)
+                else:
+                    print(
+                        f"[MinConflicts] No valid slot for "
+                        f"'{t.title}' — will remain unscheduled"
+                    )
         
         while step < self.max_steps:
             # Find all conflicting tasks (score > 0)

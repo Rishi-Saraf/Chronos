@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import List, Optional
+from typing import List, Optional, Any
 from backend.models.task import Goal, Task, AnchorTask
 from backend.models.profile import UserProfile
 from backend.models.nlc import NaturalLanguageConstraint
@@ -19,4 +19,4 @@ class ScheduleGenerationRequest(BaseModel):
     goals: List[Goal]
     constraints: List[NaturalLanguageConstraint]
     profile: UserProfile
-    anchors: List[AnchorTask] = Field(default_factory=list)
+    anchors: List[Any] = Field(default_factory=list)

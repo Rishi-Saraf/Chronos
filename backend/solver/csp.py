@@ -91,8 +91,11 @@ class CSPScheduler:
             if self._revise(xi_id, xj_id):
                 if not self.domains[xi_id]:
                     return False
-                # Add arcs back to the queue (Xi's neighbors excluding Xj)
+                # Add arcs back to the queue (Xi's neighbors)
                 for xk_id in ids:
+                    # The standard AC-3 algorithm re-queues (Xk, Xi) for all Xk != Xi.
+                    # This ensures that if Xi's domain changed, any variable Xk that
+                    # depends on Xi is re-checked.
                     if xk_id != xi_id:
                         queue.append((xk_id, xi_id))
         return True

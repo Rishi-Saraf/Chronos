@@ -18,12 +18,12 @@ async def onboard_goals(goal: Goal):
     """
     try:
         decomposition = decompose_goal(
-            goal_id=goal.id if goal.id else "unknown",
-            goal_text=goal.raw_text,
-            domain=goal.domain.value,
-            priority=goal.priority,
-            deadline_days=goal.deadline_days,
-            constraints_summary="" # Constraints are handled in Screen 3, this is Screen 2
+            goal_id             = goal.id or "unknown",
+            goal_text           = goal.raw_text,
+            domain              = goal.domain.value,
+            priority            = goal.priority,
+            deadline_days       = goal.deadline_days or 56,
+            constraints_summary = goal.constraints_summary or "",
         )
         # Return as model_dump for JSON compatibility
         return {"status": "success", "decomposition": decomposition.model_dump()}
@@ -34,12 +34,18 @@ async def onboard_goals(goal: Goal):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/onboard/constraints")
-async def onboard_constraints(constraint_text: str = Body(..., embed=True)):
+async def onboard_constraints(
+    constraint_text: str  = Body(..., embed=True),
+    anchor_tasks   : list = Body(default=[]),
+):
     """
     Agent C: Converts free-text constraints into NLC representations.
     """
     try:
-        parsed = parse_natural_language_constraint(constraint_text)
+        parsed = parse_natural_language_constraint(
+            raw_text     = constraint_text,
+            anchor_tasks = anchor_tasks,
+        )
         return {"status": "success", "parsed_constraint": parsed}
     except Exception as e:
         print(f"Constraint Parsing Error: {e}")
@@ -115,20 +121,37 @@ async def api_generate_schedule(req: ScheduleGenerationRequest):
                 and t.deadline_slot <= SLOTS_PER_WEEK
             ]
 
+        from backend.agents.pipeline import to_anchor_task
+        anchor_tasks = []
+        for a in req.anchors:
+            if isinstance(a, dict):
+                anchor_tasks.append(Task(**to_anchor_task(a)))
+            else:
+                anchor_tasks.append(a)
+        for a in anchor_tasks:
+            if a.assigned_start is None:
+                print(
+                    f"[Pipeline] WARNING: anchor '{a.id}' "
+                    f"has no assigned_start - won't block slots"
+                )
+
         week1_tasks = get_week1_tasks(all_decomposed_tasks)
-        anchor_tasks = [t for t in req.anchors]
         solver_input = anchor_tasks + week1_tasks
 
         # Log what's being passed to the solver
         print(
-            f"[Pipeline] Passing {len(week1_tasks)} week-1 tasks "
-            f"+ {len(anchor_tasks)} anchors to solver."
+            f"[Pipeline] Decomposed: {len(all_decomposed_tasks)} "
+            f"total tasks, {len(week1_tasks)} in week 1"
         )
         if all_decomposed_tasks and not week1_tasks:
-             print(
-                "[Pipeline] WARNING: No week-1 tasks found. "
-                "All decomposed tasks have deadline_slot > 672. "
-                "Check Agent B deadline_days_from_now values."
+            for t in all_decomposed_tasks[:5]:
+                print(
+                    f"  '{t.title}': deadline_slot={t.deadline_slot}"
+                    f" (day {t.deadline_slot // 96})"
+                )
+            print(
+                "[Pipeline] WARNING: All tasks filtered out. "
+                "Agent B deadline_days_from_now all > 7."
             )
 
         # 3. Resolve and Apply Constraints to Profile

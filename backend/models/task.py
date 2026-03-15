@@ -74,7 +74,7 @@ class SubTaskSchema(BaseModel):
     deadline_days_from_now : int   = Field(ge=1)
     priority_within_goal   : float = Field(ge=0.0, le=1.0)
     flexibility            : float = Field(ge=0.0, le=1.0)
-    dependencies           : List[str]
+    dependencies           : list[str]
     cognitive_load_hint    : CognitiveLoadHint
     week_number            : int  = Field(ge=1)
     is_goal_event          : bool = Field(default=False)
@@ -84,35 +84,34 @@ class SubTaskSchema(BaseModel):
         if self.is_goal_event:
             raise ValueError(
                 f"Task '{self.title}' is the culminating event "
-                f"(is_goal_event=True). Remove it - it is a deadline, "
-                f"not a schedulable task."
+                f"(is_goal_event=True). Remove it - it is a "
+                f"deadline, not a schedulable task."
             )
         return self
 
     @model_validator(mode="after")
     def reject_summary_titles(self) -> "SubTaskSchema":
-        summary_patterns = [
-            " runs)", " sessions)", " runs ",
-            "week 1 training", "week 2 training",
-            "week 3 training", "week 4 training",
-            "3x ", "4x ", "5x ",
+        patterns = [
+            " runs)", " sessions)", "week 1 training",
+            "week 2 training", "week 3 training",
+            "week 4 training", "3x ", "4x ", "5x ",
         ]
-        title_lower = self.title.lower()
-        for pattern in summary_patterns:
-            if pattern in title_lower:
+        tl = self.title.lower()
+        for p in patterns:
+            if p in tl:
                 raise ValueError(
-                    f"Task title '{self.title}' looks like a "
-                    f"summary of multiple sessions. Split it "
-                    f"into individual atomic tasks. Each task "
-                    f"must be one session on one day."
+                    f"Title '{self.title}' looks like a summary "
+                    f"of multiple sessions. Split into individual "
+                    f"atomic tasks - one task per session per day."
                 )
         return self
 
 class GoalDecompositionSchema(BaseModel):
     goal_id    : str
-    goal_type  : Literal["training_plan", "project", "habit", "event_prep"]
+    goal_type  : Literal["training_plan", "project",
+                          "habit", "event_prep"]
     total_weeks: int
-    sub_tasks  : List[SubTaskSchema]
+    sub_tasks  : list[SubTaskSchema]
 
     @model_validator(mode="after")
     def validate_dependency_refs(self) -> "GoalDecompositionSchema":
@@ -121,17 +120,20 @@ class GoalDecompositionSchema(BaseModel):
             for dep in t.dependencies:
                 if dep not in ids:
                     raise ValueError(
-                        f"Task '{t.id}' references unknown dep '{dep}'"
+                        f"Task '{t.id}' refs unknown dep '{dep}'"
                     )
         return self
 
     @model_validator(mode="after")
     def deadlines_span_weeks(self) -> "GoalDecompositionSchema":
-        if self.goal_type == "training_plan" and len(self.sub_tasks) > 3:
-            if max(t.deadline_days_from_now for t in self.sub_tasks) <= 7:
+        if (self.goal_type == "training_plan"
+                and len(self.sub_tasks) > 3):
+            if max(t.deadline_days_from_now
+                   for t in self.sub_tasks) <= 7:
                 raise ValueError(
-                    f"All tasks collapsed into week 1 for a training_plan. "
-                    f"Spread deadlines across all {self.total_weeks} weeks."
+                    "All tasks collapsed into week 1 for a "
+                    "training_plan. Spread deadlines across "
+                    f"all {self.total_weeks} weeks."
                 )
         return self
 
@@ -141,4 +143,7 @@ class Goal(BaseModel):
     domain: Domain
     deadline_days: Optional[int] = 14
     priority: float
-    sub_tasks: List[SubTaskSchema] = Field(default_factory=list) # Changed to SubTaskSchema for frontend-to-backend parity
+    goal_type: Optional[Literal["training_plan", "project", "habit", "event_prep"]] = None
+    total_weeks: Optional[int] = None
+    constraints_summary: Optional[str] = ""
+    sub_tasks: List[SubTaskSchema] = Field(default_factory=list)
